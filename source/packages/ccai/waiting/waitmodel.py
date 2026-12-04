@@ -17,6 +17,7 @@ from types import TracebackType
 
 import os
 import threading
+import time
 
 from datetime import datetime, timedelta
 
@@ -39,7 +40,8 @@ class TimeoutContext:
             :param timeout: The maximum time in seconds allowed for the operation.
             :param interval: The delay in seconds between condition rechecks.
             :param delay: An optional starting delay before tracking begins.
-            :param doevery: Indicates at what interval loops should run.
+            :param doevery: Indicates at what interval loops should run. A value of zero or
+                            less (the default is -1) means never.
             :param what_for: A description of what the context is tracking.
         """
         self._timeout = timeout
@@ -52,6 +54,12 @@ class TimeoutContext:
         self._now_time = None
         self._start_time = None
         self._end_time = None
+        # Monotonic counterparts of the timing marks.  Timeout decisions use these so
+        # a wall clock step (NTP, DST, manual change) cannot expire or stretch a wait;
+        # the datetime marks above are kept for messages and for callers that read
+        # 'end_time'.
+        self._now_mono = None
+        self._end_mono = None
         self._final_attempt = False
         self._wait_state = TimeoutState.NotStarted
         return
@@ -93,8 +101,8 @@ class TimeoutContext:
         htoval = False
         # Timing values are None until mark_begin()/mark_time() run; a read-only
         # accessor must not raise when queried before tracking has started.
-        if self._now_time is not None and self._end_time is not None:
-            htoval = self._wait_state != TimeoutState.Completed and self._now_time > self._end_time
+        if self._now_mono is not None and self._end_mono is not None:
+            htoval = self._wait_state != TimeoutState.Completed and self._now_mono > self._end_mono
         return htoval
 
     @property
@@ -112,7 +120,8 @@ class TimeoutContext:
             :returns: ``True`` if the loop counter is on the do-every interval.
         """
         dei = False
-        if self._doevery > -1:
+        # A 'doevery' of zero or less means "never" (-1 is the default).
+        if self._doevery > 0:
             dei = self._loop_counter % self._doevery == 0
         return dei
 
@@ -168,6 +177,7 @@ class TimeoutContext:
             :param seconds: The time in seconds to extend the wait period.
         """
         self._end_time = self._end_time + timedelta(seconds=seconds)
+        self._end_mono = self._end_mono + seconds
         self._wait_state = TimeoutState.Running
         self._final_attempt = False
         return
@@ -195,8 +205,10 @@ class TimeoutContext:
             Mark the wait context as running.
         """
         self._now_time = datetime.now()
+        self._now_mono = time.monotonic()
         self._start_time = self._now_time
         self._end_time = self._start_time + timedelta(seconds=self._timeout)
+        self._end_mono = self._now_mono + self._timeout
         self._wait_state = TimeoutState.Running
         return
 
@@ -219,6 +231,7 @@ class TimeoutContext:
             Called to mark the current time in the :class:`WaitContext` instance.
         """
         self._now_time = datetime.now()
+        self._now_mono = time.monotonic()
         return
 
     def mark_timeout(self) -> None:
@@ -243,13 +256,14 @@ class TimeoutContext:
             Indicates if a wait condition should continue based on time specifications and context.
         """
         self._now_time = datetime.now()
+        self._now_mono = time.monotonic()
         self._loop_counter += 1
 
         scont = True
 
         if self._wait_state == TimeoutState.Completed:
             scont = False
-        elif self._now_time > self._end_time:
+        elif self._now_mono > self._end_mono:
             scont = False
 
         return scont

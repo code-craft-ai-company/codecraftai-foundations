@@ -7,6 +7,8 @@
     .. moduleauthor:: Code Craft AI
 """
 
+import copy
+import pickle
 import unittest
 
 from http.client import HTTPException
@@ -703,6 +705,121 @@ class TestRaiseChaining(unittest.TestCase):
             captured = ce
         self.assertIsNotNone(captured)
         self.assertIsNone(captured.__cause__)
+        return
+
+
+class _KeywordOnlyCommandError(exceptions.CommandError):
+    """
+        A :class:`CommandError` subclass with a keyword-only constructor, used by the
+        round trip tests.
+    """
+
+    def __init__(self, *, message: str, exit_code: int):
+        super().__init__(message, exit_code, None, None)
+        self.exit_code = exit_code
+        return
+
+
+class TestErrorRoundTrip(unittest.TestCase):
+    """
+        Verifies that the errors whose constructors require more than the message
+        survive ``pickle`` and ``copy`` (MYT-337).  Tasker pickles results across
+        processes, so a failure here replaces the real error with a ``TypeError``.
+    """
+
+    def test_command_error_pickle_round_trip(self) -> None:
+        """
+            Verifies a pickled :class:`CommandError` keeps its message and attributes.
+
+            :returns: ``None``
+        """
+        original = exceptions.CommandError("cmd failed", 2, "out", "err")
+        restored = pickle.loads(pickle.dumps(original))
+        self.assertEqual(
+            (str(restored), restored.status, restored.stdout, restored.stderr),
+            ("cmd failed", 2, "out", "err"),
+        )
+        return
+
+    def test_command_error_copy(self) -> None:
+        """
+            Verifies :func:`copy.copy` of a :class:`CommandError` keeps its attributes.
+
+            :returns: ``None``
+        """
+        copied = copy.copy(exceptions.CommandError("cmd failed", 2, "out", "err"))
+        self.assertEqual((copied.status, copied.stdout, copied.stderr), (2, "out", "err"))
+        return
+
+    def test_command_error_extra_args_round_trip(self) -> None:
+        """
+            Verifies extra positional arguments survive a pickle round trip.
+
+            :returns: ``None``
+        """
+        restored = pickle.loads(pickle.dumps(exceptions.CommandError("m", 1, "", "", "extra")))
+        self.assertEqual(restored.args, ("m", "extra"))
+        return
+
+    def test_command_error_keyword_only_subclass_round_trip(self) -> None:
+        """
+            Verifies a subclass with a keyword-only constructor (as in the suite's
+            ``VPNClientQueryError``) survives a pickle round trip.
+
+            :returns: ``None``
+        """
+        restored = pickle.loads(pickle.dumps(_KeywordOnlyCommandError(message="q failed", exit_code=3)))
+        self.assertEqual((type(restored), str(restored), restored.status), (_KeywordOnlyCommandError, "q failed", 3))
+        return
+
+    def test_bad_option_usage_error_pickle(self) -> None:
+        """
+            Verifies :class:`BadOptionUsageError` survives a pickle round trip.
+
+            :returns: ``None``
+        """
+        restored = pickle.loads(pickle.dumps(exceptions.BadOptionUsageError("m", "p", "h")))
+        self.assertEqual((str(restored), restored.parameter_name, restored.hint), ("m", "p", "h"))
+        return
+
+    def test_bad_parameter_error_copy(self) -> None:
+        """
+            Verifies :func:`copy.copy` of a :class:`BadParameterError` keeps its attributes.
+
+            :returns: ``None``
+        """
+        copied = copy.copy(exceptions.BadParameterError("m", "p", "h"))
+        self.assertEqual((copied.parameter_name, copied.hint), ("p", "h"))
+        return
+
+    def test_missing_argument_error_pickle(self) -> None:
+        """
+            Verifies :class:`MissingArgumentError` survives a pickle round trip.
+
+            :returns: ``None``
+        """
+        restored = pickle.loads(pickle.dumps(exceptions.MissingArgumentError("m", "a", "str", "h")))
+        self.assertEqual((restored.argument_name, restored.argument_type, restored.hint), ("a", "str", "h"))
+        return
+
+    def test_missing_option_error_pickle(self) -> None:
+        """
+            Verifies :class:`MissingOptionError` survives a pickle round trip.
+
+            :returns: ``None``
+        """
+        restored = pickle.loads(pickle.dumps(exceptions.MissingOptionError("m", "o", "int", "h")))
+        self.assertEqual((restored.option_name, restored.option_type, restored.hint), ("o", "int", "h"))
+        return
+
+    def test_no_such_option_error_deepcopy(self) -> None:
+        """
+            Verifies :func:`copy.deepcopy` of a :class:`NoSuchOptionError` keeps its flag.
+
+            :returns: ``None``
+        """
+        copied = copy.deepcopy(exceptions.NoSuchOptionError("m", "--x"))
+        self.assertEqual(copied.flag, "--x")
         return
 
 

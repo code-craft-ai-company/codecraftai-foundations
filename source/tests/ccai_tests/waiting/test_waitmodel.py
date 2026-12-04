@@ -8,7 +8,13 @@
 """
 
 import threading
+import time
 import unittest
+
+from datetime import datetime, timedelta
+from unittest.mock import patch
+
+from ccai.waiting import waitmodel
 
 from ccai.waiting.constants import TimeoutState
 from ccai.waiting.waitmodel import TimeoutContext, WaitGate, WaitingScope
@@ -129,6 +135,93 @@ class TestTimeoutContext(unittest.TestCase):
         tc = TimeoutContext(timeout=5, doevery=2)
         # loop_counter starts at 0 -> 0 % 2 == 0 -> True
         self.assertTrue(tc.is_do_every_interval)
+        return
+
+
+class _SteppableClock:
+    """
+        Stands in for the wall clock: returns real time plus a settable step.
+    """
+
+    step = timedelta(0)
+
+    @classmethod
+    def now(cls, tz=None):
+        return datetime.now(tz) + cls.step
+
+
+class TestTimeoutContextDoEvery(unittest.TestCase):
+    """
+        Verifies a ``doevery`` of zero means "never" instead of dividing by zero (MYT-722).
+    """
+
+    def test_doevery_zero_is_never(self) -> None:
+        """
+            Verifies ``doevery=0`` reports ``False`` rather than raising ``ZeroDivisionError``.
+
+            :returns: ``None``
+        """
+        tc = TimeoutContext(timeout=10, interval=1, doevery=0)
+        self.assertFalse(tc.is_do_every_interval)
+        return
+
+
+class TestTimeoutContextClockStep(unittest.TestCase):
+    """
+        Verifies timeouts are measured on a monotonic clock, so a wall clock step does
+        not expire or stretch a wait (MYT-856).
+    """
+
+    def tearDown(self) -> None:
+        """
+            Resets the simulated clock step.
+
+            :returns: ``None``
+        """
+        _SteppableClock.step = timedelta(0)
+        return
+
+    def test_forward_clock_step_does_not_expire_timeout(self) -> None:
+        """
+            Verifies a forward wall clock step does not end a wait early.
+
+            :returns: ``None``
+        """
+        tc = TimeoutContext(timeout=60, interval=1)
+        with patch.object(waitmodel, "datetime", _SteppableClock):
+            tc.mark_begin()
+            _SteppableClock.step = timedelta(hours=1)
+            still_waiting = tc.should_continue()
+        self.assertTrue(still_waiting)
+        return
+
+    def test_backward_clock_step_does_not_stretch_timeout(self) -> None:
+        """
+            Verifies a backward wall clock step does not keep an expired wait running.
+
+            :returns: ``None``
+        """
+        tc = TimeoutContext(timeout=0.05, interval=0)
+        with patch.object(waitmodel, "datetime", _SteppableClock):
+            tc.mark_begin()
+            _SteppableClock.step = timedelta(hours=-1)
+            time.sleep(0.1)
+            still_waiting = tc.should_continue()
+        self.assertFalse(still_waiting)
+        return
+
+    def test_extend_timeout_extends_monotonic_deadline(self) -> None:
+        """
+            Verifies :meth:`extend_timeout` keeps an otherwise expired wait running.
+
+            :returns: ``None``
+        """
+        tc = TimeoutContext(timeout=0.01, interval=0)
+        tc.mark_begin()
+        time.sleep(0.05)
+        tc.extend_timeout(seconds=60)
+        still_waiting = tc.should_continue()
+        self.assertTrue(still_waiting)
         return
 
 

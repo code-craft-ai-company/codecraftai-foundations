@@ -54,7 +54,11 @@ def wait_for_it(looper: WaitCallback, *largs, what_for: Optional[str]=None, dela
         lkwargs = {}
 
     if what_for is None:
-        what_for = "'{}'".format(looper.__name__)
+        # A functools.partial or a callable object has no '__name__'; describe it by its repr.
+        looper_name = getattr(looper, "__name__", None)
+        if looper_name is None:
+            looper_name = repr(looper)
+        what_for = "'{}'".format(looper_name)
 
     if wctx is None:
         wctx = WaitContext(timeout, interval=interval, delay=delay, what_for=what_for)

@@ -92,7 +92,7 @@ Provides advanced error context and traceback formatting capabilities:
 #### Formatting Policies
 - `TracebackFormatPolicy.Brief` - Minimal traceback information
 - `TracebackFormatPolicy.Full` - Complete traceback with source code
-- `TracebackFormatPolicy.Hide` - Suppress traceback information
+- `TracebackFormatPolicy.Hide` - Suppress traceback information (origin line only, no call arguments or source)
 
 #### Key Functions
 - `enhance_exception()` - Add context to existing exceptions
