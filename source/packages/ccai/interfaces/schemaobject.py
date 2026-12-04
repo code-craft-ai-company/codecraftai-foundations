@@ -20,9 +20,16 @@ class SchemaObjectMeta(type):
     """
     
     def __new__(mcs, name, bases, namespace, **kwargs):
-        # Collect all Field descriptors
+        # Collect all Field descriptors, starting with the ones inherited from the
+        # bases (leftmost base wins, as in the MRO) so a derived schema keeps its
+        # base fields; the class body's own Field entries override inherited ones.
         fields: Dict[str, Field] = {}
-        
+
+        for base in reversed(bases):
+            base_fields = getattr(base, "_fields", None)
+            if isinstance(base_fields, dict):
+                fields.update(base_fields)
+
         for key, value in namespace.items():
             if isinstance(value, Field):
                 fields[key] = value

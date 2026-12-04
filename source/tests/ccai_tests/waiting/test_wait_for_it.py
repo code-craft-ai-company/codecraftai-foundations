@@ -2,6 +2,7 @@
 import unittest
 
 import concurrent.futures
+import functools
 import time
 
 from ccai.waiting.constants import DEFAULT_WAIT_TIMEOUT, DEFAULT_WAIT_INTERVAL
@@ -100,6 +101,40 @@ class TestWaitForIt(unittest.TestCase):
         
         self.assertTrue(timeout_raised, "A 'TimeoutError' should have been raised.")
 
+        return
+
+
+def _always_true(wctx: WaitContext, *args, **kwargs) -> bool:
+    return True
+
+
+class _CallableLooper:
+    def __call__(self, wctx: WaitContext, *args, **kwargs) -> bool:
+        return True
+
+
+class TestWaitForItNamelessLooper(unittest.TestCase):
+    """
+        Verifies :func:`wait_for_it` accepts loopers without a ``__name__`` (MYT-721).
+    """
+
+    def test_wait_for_it_accepts_partial(self) -> None:
+        """
+            Verifies a :func:`functools.partial` looper is accepted.
+
+            :returns: ``None``
+        """
+        looper = functools.partial(_always_true, "host")
+        wait_for_it(looper, timeout=1, interval=0)
+        return
+
+    def test_wait_for_it_accepts_callable_object(self) -> None:
+        """
+            Verifies a callable object looper is accepted.
+
+            :returns: ``None``
+        """
+        wait_for_it(_CallableLooper(), timeout=1, interval=0)
         return
 
 

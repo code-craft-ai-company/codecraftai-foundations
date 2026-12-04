@@ -23,6 +23,7 @@ __credits__ = []
 import logging
 import os
 
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from typing import List, Optional, Tuple
 
@@ -60,8 +61,9 @@ class VPNOverlayProfile:
             control plane should reconcile after first apply.
 
         :raises: :class:`ConfigurationError` when ``name`` is empty,
-            contains whitespace, or ``provider`` is not in
-            :data:`SUPPORTED_VPN_PROVIDERS`.
+            contains whitespace, ``provider`` is not in
+            :data:`SUPPORTED_VPN_PROVIDERS`, or ``tags`` is not a
+            collection (a single string or ``None`` is rejected).
     """
     name: str
     provider: str
@@ -79,6 +81,18 @@ class VPNOverlayProfile:
 
             :raises: :class:`ConfigurationError`
         """
+        # A single string is iterable and would silently become a tuple of its
+        # characters ("tag:ci" -> ('t', 'a', 'g', ...)); reject it, and anything
+        # that is not a collection at all (None, a number), as a configuration error.
+        tags_is_collection = isinstance(self.tags, Iterable) and not isinstance(self.tags, (str, bytes))
+        if not tags_is_collection:
+            err_msg_lines = [
+                "VPNOverlayProfile 'tags' must be a list or tuple of strings.",
+                f"    tags: {self.tags!r}",
+            ]
+            err_msg = os.linesep.join(err_msg_lines)
+            raise ConfigurationError(err_msg)
+
         if not isinstance(self.tags, tuple):
             tags_tuple = tuple(self.tags)
             object.__setattr__(self, "tags", tags_tuple)
@@ -167,8 +181,8 @@ class VPNOverlayProfile:
                 unknown_keys,
             )
 
-        tags_raw = data.get("tags", ())
-        tags_value = tuple(tags_raw)
+        # Passed through as given: __post_init__ validates it and normalises it to a tuple.
+        tags_value = data.get("tags", ())
 
         rtnval = cls(
             name=data["name"],

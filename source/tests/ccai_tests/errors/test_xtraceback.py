@@ -6,8 +6,12 @@
     .. moduleauthor:: Code Craft AI
 """
 
+import importlib
 import inspect
 import os
+import sys
+import tempfile
+import textwrap
 import unittest
 
 from unittest.mock import patch
@@ -61,6 +65,15 @@ class TestTracebackConfig(unittest.TestCase):
         self.assertIsNone(xtraceback.TRACEBACK_CONFIG.TRACEBACK_POLICY_OVERRIDE)
         self.assertEqual(xtraceback.TRACEBACK_CONFIG.TRACEBACK_MAX_FULL_DISPLAY, 5)
         self.assertEqual(xtraceback.TRACEBACK_CONFIG.TRACEBACK_EXPAND_FIRST_N, 1)
+        return
+
+    def test_traceback_config_redacts_secrets_by_default(self) -> None:
+        """
+            Verifies that secret-looking argument values are redacted by default.
+
+            :returns: ``None``
+        """
+        self.assertTrue(xtraceback.TRACEBACK_CONFIG.TRACEBACK_REDACT_SECRETS)
         return
 
 
@@ -565,7 +578,8 @@ class TestCreateTracebackDetail(unittest.TestCase):
     def test_create_respects_policy_override_hide(self) -> None:
         """
             Verifies that the global policy override switches the rendered
-            policy. With Hide, the resulting trace's ``code`` should be empty.
+            policy. With Hide, the trace keeps its origin but its ``call`` and
+            ``code`` are empty.
 
             :returns: ``None``
         """
@@ -596,7 +610,7 @@ class TestCreateTracebackDetail(unittest.TestCase):
             xtraceback.TRACEBACK_CONFIG.TRACEBACK_POLICY_OVERRIDE = prev_override
 
         first_trace = tb_detail.traces[0]
-        self.assertEqual(first_trace.code, [])
+        self.assertEqual((first_trace.origin.scope, first_trace.call, first_trace.code), ("myfunc", "", []))
         return
 
 
@@ -835,6 +849,286 @@ class TestRealStackWalk(unittest.TestCase):
         self.assertIn("HINT:", joined)
         self.assertIn("db connection was closed", joined)
         return
+
+
+def _login_helper(host, username, password):
+    """
+        Raises from a frame that has a secret-looking argument.
+    """
+    raise RuntimeError("login failed")
+
+
+class _TempModuleTestCase(unittest.TestCase):
+    """
+        Base for tests that need a real importable module file on disk.
+    """
+
+    def setUp(self) -> None:
+        """
+            Creates a temporary import directory.
+
+            :returns: ``None``
+        """
+        self._tmpdir = tempfile.TemporaryDirectory()
+        sys.path.insert(0, self._tmpdir.name)
+        self._modnames = []
+        self._prev_dont_write_bytecode = sys.dont_write_bytecode
+        sys.dont_write_bytecode = True
+        return
+
+    def tearDown(self) -> None:
+        """
+            Removes the temporary modules and import directory.
+
+            :returns: ``None``
+        """
+        sys.path.remove(self._tmpdir.name)
+        for modname in self._modnames:
+            sys.modules.pop(modname, None)
+        sys.dont_write_bytecode = self._prev_dont_write_bytecode
+        self._tmpdir.cleanup()
+        return
+
+    def _import(self, modname: str, content: str):
+        """
+            Writes ``content`` to ``<tmpdir>/<modname>.py``, imports it and returns the
+            module and its path.
+        """
+        modpath = os.path.join(self._tmpdir.name, modname + ".py")
+        with open(modpath, "w") as mf:
+            mf.write(textwrap.dedent(content))
+        importlib.invalidate_caches()
+        mod = importlib.import_module(modname)
+        self._modnames.append(modname)
+        return mod, modpath
+
+
+class TestSecretArgumentRedaction(unittest.TestCase):
+    """
+        Verifies frame arguments with secret-looking names are not rendered (MYT-212).
+    """
+
+    def setUp(self) -> None:
+        """
+            Captures an exception raised in a frame with a ``password`` argument.
+
+            :returns: ``None``
+        """
+        self._prev_redact = xtraceback.TRACEBACK_CONFIG.TRACEBACK_REDACT_SECRETS
+        self._secret = "".join(["not-", "a-real-", "pw"])
+        self._captured = None
+        try:
+            _login_helper("h", "admin", password=self._secret)
+        except RuntimeError as rterr:
+            self._captured = rterr
+        return
+
+    def tearDown(self) -> None:
+        """
+            Restores the redaction setting.
+
+            :returns: ``None``
+        """
+        xtraceback.TRACEBACK_CONFIG.TRACEBACK_REDACT_SECRETS = self._prev_redact
+        return
+
+    def test_password_argument_is_not_rendered(self) -> None:
+        """
+            Verifies the password value does not appear in the formatted traceback.
+
+            :returns: ``None``
+        """
+        joined = os.linesep.join(xtraceback.format_exception(self._captured))
+        self.assertNotIn(self._secret, joined)
+        return
+
+    def test_password_argument_shows_redacted_marker(self) -> None:
+        """
+            Verifies the redacted argument is shown with the redaction marker and the
+            other arguments are still rendered.
+
+            :returns: ``None``
+        """
+        joined = os.linesep.join(xtraceback.format_exception(self._captured))
+        self.assertIn("_login_helper(host='h', username='admin', password=<redacted>)", joined)
+        return
+
+    def test_redaction_can_be_turned_off(self) -> None:
+        """
+            Verifies the value is rendered when ``TRACEBACK_REDACT_SECRETS`` is ``False``.
+
+            :returns: ``None``
+        """
+        xtraceback.TRACEBACK_CONFIG.TRACEBACK_REDACT_SECRETS = False
+        joined = os.linesep.join(xtraceback.format_exception(self._captured))
+        self.assertIn(self._secret, joined)
+        return
+
+
+class TestCatchingFrameListedOnce(unittest.TestCase):
+    """
+        Verifies the frame that catches the exception is listed once when
+        :func:`format_exception` is called from its 'except' block (MYT-716).
+    """
+
+    def test_catching_frame_listed_once(self) -> None:
+        """
+            Verifies a single origin line for the catching frame.
+
+            :returns: ``None``
+        """
+
+        def _inner_raiser():
+            raise ValueError("inner")
+
+        def _outer_catcher():
+            lines = None
+            try:
+                _inner_raiser()
+            except ValueError as verr:
+                lines = xtraceback.format_exception(verr)
+            return lines
+
+        lines = _outer_catcher()
+
+        origin_lines = [ln for ln in lines if ln.startswith("  File ") and ln.endswith(" in _outer_catcher")]
+        self.assertEqual(len(origin_lines), 1, msg=os.linesep.join(lines))
+        return
+
+
+class TestSourceMismatchDoesNotMask(_TempModuleTestCase):
+    """
+        Verifies a source file that no longer matches the running code does not make
+        the formatter raise and replace the exception being reported (MYT-717).
+    """
+
+    def test_truncated_source_file(self) -> None:
+        """
+            Verifies a source file truncated after import (``OSError`` from
+            :func:`inspect.getsourcelines`) still formats.
+
+            :returns: ``None``
+        """
+        mod, modpath = self._import("ccai_xtb_truncated", """
+            # padding
+            # padding
+            # padding
+            def boom():
+                value = 1
+                raise ValueError("boom %d" % value)
+        """)
+
+        captured = None
+        try:
+            mod.boom()
+        except ValueError as verr:
+            captured = verr
+
+        with open(modpath, "w") as mf:
+            mf.write("\n")
+
+        lines = xtraceback.format_exception(captured)
+        self.assertTrue(any(ln.endswith(" in boom") for ln in lines), msg=os.linesep.join(lines))
+        return
+
+    def test_shortened_function(self) -> None:
+        """
+            Verifies a function shortened after import (line index out of range) still
+            formats.
+
+            :returns: ``None``
+        """
+        mod, modpath = self._import("ccai_xtb_shortened", """
+            def boom():
+                first = 1
+                second = 2
+                third = 3
+                raise ValueError("boom %d" % (first + second + third))
+        """)
+
+        captured = None
+        try:
+            mod.boom()
+        except ValueError as verr:
+            captured = verr
+
+        with open(modpath, "w") as mf:
+            mf.write("def boom():\n    pass\n")
+
+        lines = xtraceback.format_exception(captured)
+        self.assertTrue(any(ln.endswith(" in boom") for ln in lines), msg=os.linesep.join(lines))
+        return
+
+
+class TestHidePolicy(_TempModuleTestCase):
+    """
+        Verifies a module that declares ``__traceback_format_policy__ = Hide`` has its
+        frames reduced to the origin line: no call arguments and no source (MYT-718).
+    """
+
+    def setUp(self) -> None:
+        """
+            Imports a Hide-policy module and captures an exception raised in it.
+
+            :returns: ``None``
+        """
+        super().setUp()
+        mod, _ = self._import("ccai_xtb_hidden", """
+            from ccai.errors.xtraceback import TracebackFormatPolicy
+
+            __traceback_format_policy__ = TracebackFormatPolicy.Hide
+
+            def hidden_helper(value):
+                raise AssertionError("hidden helper failed")
+        """)
+
+        self._captured = None
+        try:
+            mod.hidden_helper("hidden-arg-value")
+        except AssertionError as aerr:
+            self._captured = aerr
+        return
+
+    def test_hidden_frame_keeps_origin_line(self) -> None:
+        """
+            Verifies the hidden frame's origin line is still listed once.
+
+            :returns: ``None``
+        """
+        lines = xtraceback.format_exception(self._captured)
+        origin_lines = [ln for ln in lines if ln.startswith("  File ") and ln.endswith(" in hidden_helper")]
+        self.assertEqual(len(origin_lines), 1, msg=os.linesep.join(lines))
+        return
+
+    def test_hidden_frame_call_not_rendered(self) -> None:
+        """
+            Verifies the hidden frame's call and argument values are not rendered.
+
+            :returns: ``None``
+        """
+        hidden_traces = self._hidden_traces()
+        self.assertEqual([trace.call for trace in hidden_traces], [""])
+        return
+
+    def test_hidden_frame_source_not_rendered(self) -> None:
+        """
+            Verifies the hidden frame's source code is not rendered.
+
+            :returns: ``None``
+        """
+        hidden_traces = self._hidden_traces()
+        self.assertEqual([trace.code for trace in hidden_traces], [[]])
+        return
+
+    def _hidden_traces(self) -> list:
+        """
+            Returns the trace details of the ``hidden_helper`` frame.
+
+            :returns: The list of :class:`TraceDetail` whose scope is ``hidden_helper``.
+        """
+        tb_detail = xtraceback.create_traceback_detail(self._captured)
+        rtnval = [trace for trace in tb_detail.traces if trace.origin.scope == "hidden_helper"]
+        return rtnval
 
 
 if __name__ == "__main__":

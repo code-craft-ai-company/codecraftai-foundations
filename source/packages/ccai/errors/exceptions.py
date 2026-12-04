@@ -13,6 +13,8 @@ __credits__ = []
 
 from typing import Optional
 
+import copyreg
+
 from http.client import HTTPException
 
 
@@ -48,6 +50,19 @@ class CommandError(RuntimeError):
         self.stdout = stdout
         self.stderr = stderr
         return
+
+    def __reduce__(self):
+        """
+            Supports ``pickle`` and ``copy``. The default exception reduction calls
+            ``type(self)(*self.args)``, which fails for a constructor that requires
+            more arguments than the message.  The instance is rebuilt without calling
+            ``__init__`` and its attributes are restored from ``__dict__``, so any
+            subclass constructor signature round-trips.
+
+            :returns: The reduction tuple used by ``pickle`` and ``copy``.
+        """
+        rtnval = (copyreg.__newobj__, (type(self),) + self.args, self.__dict__)
+        return rtnval
 
 
 class CheckinError(RuntimeError):
@@ -253,6 +268,17 @@ class CommandlineError(RuntimeError):
     """
         This is the base error for all commandline utility related errors.
     """
+
+    def __reduce__(self):
+        """
+            Supports ``pickle`` and ``copy`` for the derived errors whose constructors
+            require more arguments than the message.  The instance is rebuilt without
+            calling ``__init__`` and its attributes are restored from ``__dict__``.
+
+            :returns: The reduction tuple used by ``pickle`` and ``copy``.
+        """
+        rtnval = (copyreg.__newobj__, (type(self),) + self.args, self.__dict__)
+        return rtnval
 
 
 class BadOptionUsageError(CommandlineError):

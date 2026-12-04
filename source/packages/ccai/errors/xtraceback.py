@@ -32,6 +32,8 @@ from ccai.errors.exceptions import SemanticError
 
 ARG_ERROR = "<error>"
 
+ARG_REDACTED = "<redacted>"
+
 DECORATOR_EXPR = re.compile(r"^[\s]*@[\D\w]{1}[\d\w]*")
 
 MEMBER_TRACE_POLICY = "__traceback_format_policy__"
@@ -54,6 +56,15 @@ class TRACEBACK_CONFIG:
     TRACEBACK_POLICY_OVERRIDE = None
     TRACEBACK_MAX_FULL_DISPLAY = 5
     TRACEBACK_EXPAND_FIRST_N = 1
+
+    # When ``True``, the value of a frame argument whose name matches
+    # ``TRACEBACK_REDACT_ARG_PATTERN`` (case-insensitive search) is rendered as
+    # ``ARG_REDACTED`` instead of its ``repr``.  Set to ``False`` to show every value.
+    TRACEBACK_REDACT_SECRETS = True
+    TRACEBACK_REDACT_ARG_PATTERN = (
+        r"passw(or)?d|passphrase|pwd|secret|token|api_?key|access_?key|private_?key"
+        r"|credential|authori[sz]ation|cookie"
+    )
 
 
 @dataclass
@@ -322,6 +333,17 @@ def collect_stack_frames(calling_frame, ex_inst) -> List[FrameDetail]:
     for tb_frame, tb_lineno in traceback.walk_tb(ex_inst.__traceback__):
         traceback_frames.append((tb_frame, tb_lineno))
 
+    # When the formatting is requested from inside the 'except' block (directly or
+    # through a helper such as 'format_exception'), the frame that caught the exception
+    # is both on the current stack and the first frame of the exception's traceback.
+    # Cut the context frames off at that frame so it is only listed once.
+    if len(traceback_frames) > 0:
+        catching_frame = traceback_frames[0][0]
+        for ctx_index, (ctx_frame, _) in enumerate(context_frames):
+            if ctx_frame is catching_frame:
+                context_frames = context_frames[:ctx_index]
+                break
+
     full_stack_frames = context_frames + traceback_frames
     full_stack_frames.reverse()
 
@@ -355,7 +377,23 @@ def collect_stack_frames(calling_frame, ex_inst) -> List[FrameDetail]:
         fmt_code_lines = []
 
         if co_name != "<module>" and os.path.exists(co_filename) and co_filename.endswith(".py"):
-            code_lines, code_startline = inspect.getsourcelines(tb_code)
+            try:
+                code_lines, code_startline = inspect.getsourcelines(tb_code)
+            except OSError:
+                # The file on disk no longer matches the running code (edited or
+                # truncated after import).  The formatter must not replace the
+                # exception it is reporting, so render the frame without source.
+                code_lines = None
+                code_startline = None
+
+            trace_line_index = None
+            if code_lines is not None and len(code_lines) > 0:
+                trace_line_index = tb_lineno - code_startline
+                if trace_line_index < 0 or trace_line_index >= len(code_lines):
+                    # Same condition as above: the source was shortened after import.
+                    code_lines = None
+                    code_startline = None
+
             if code_lines is not None and len(code_lines) > 0:
                 code_lastline = code_startline + len(code_lines)
 
@@ -366,8 +404,7 @@ def collect_stack_frames(calling_frame, ex_inst) -> List[FrameDetail]:
                     lineno = str(code_startline + lidx).zfill(fmt_len)
                     cline = f"{lineno}: {cline.rstrip()}"
                     fmt_code_lines.append(cline)
-                
-                trace_line_index = tb_lineno - code_startline
+
                 trace_line = code_lines[trace_line_index].strip()
 
         fdetail = FrameDetail(co_name, tb_lineno, trace_line, co_filename, co_module, tb_code, code_args, code_startline, code_lastline, fmt_code_lines)
@@ -398,6 +435,10 @@ def create_traceback_detail(ex_inst: BaseException) -> TracebackDetail:
 
     ex_contexts = get_contexts(ex_inst)
 
+    redact_pattern = None
+    if TRACEBACK_CONFIG.TRACEBACK_REDACT_SECRETS:
+        redact_pattern = re.compile(TRACEBACK_CONFIG.TRACEBACK_REDACT_ARG_PATTERN, re.IGNORECASE)
+
     for frame in stack_frames:
         co_module = frame.co_module
 
@@ -419,6 +460,15 @@ def create_traceback_detail(ex_inst: BaseException) -> TracebackDetail:
         if frame.name in ex_contexts:
             nt_context = ex_contexts[frame.name]
 
+        if co_format_policy == TracebackFormatPolicy.Hide:
+            # Hide keeps the frame's origin ('File ..., line ..., in ...') so the path
+            # through the stack stays readable, and suppresses everything else the
+            # frame would show: the call with its argument values and the source code.
+            # It does not consume the full display budget.
+            nttrace = TraceDetail(origin=ntorigin, call="", code=[], context=nt_context)
+            etraces.append(nttrace)
+            continue
+
         rep_args_parts = []
         for aname, aval in frame.args.items():
             arep = ARG_ERROR
@@ -426,6 +476,8 @@ def create_traceback_detail(ex_inst: BaseException) -> TracebackDetail:
             try:
                 if hasattr(aval, "moniker"):
                     arep = aval.moniker
+                elif redact_pattern is not None and redact_pattern.search(aname) is not None:
+                    arep = ARG_REDACTED
                 else:
                     try:
                         arep = repr(aval)

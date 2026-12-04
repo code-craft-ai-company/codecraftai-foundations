@@ -110,7 +110,7 @@ This package serves as a foundational component that standardizes error handling
 - **REQ-TRACE-012**: The system SHALL support configurable traceback formatting policies:
   - Brief: Minimal traceback information
   - Full: Complete traceback with source code
-  - Hide: Suppress traceback information
+  - Hide: Suppress traceback information (the frame keeps only its 'File ..., line ..., in ...' origin line; its call arguments and source code are not rendered)
 - **REQ-TRACE-013**: The system SHALL respect module-level formatting policy overrides
 - **REQ-TRACE-014**: The system SHALL support global formatting policy configuration
 
@@ -190,6 +190,7 @@ This package serves as a foundational component that standardizes error handling
   - `TRACEBACK_CONFIG.TRACEBACK_POLICY_OVERRIDE` for global policy override
   - `TRACEBACK_CONFIG.TRACEBACK_MAX_FULL_DISPLAY` for display limits
   - `TRACEBACK_CONFIG.TRACEBACK_EXPAND_FIRST_N` for expansion control
+  - `TRACEBACK_CONFIG.TRACEBACK_REDACT_SECRETS` (default `True`) and `TRACEBACK_CONFIG.TRACEBACK_REDACT_ARG_PATTERN` for rendering secret-looking argument values as `<redacted>` (REQ-SEC-001)
   - Module-level `__traceback_format_policy__` attributes
 
 ### 4.4 Data Structures
