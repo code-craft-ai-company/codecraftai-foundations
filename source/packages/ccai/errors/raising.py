@@ -10,10 +10,13 @@ __author__ = "Myron Walker"
 __copyright__ = "Copyright 2025, Code Craft AI LLC"
 __credits__ = []
 
-from typing import Optional
+from typing import Any, Mapping, Optional
 
+import math
 import os
 
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 from http.client import HTTPException
 
 from ccai.errors import exceptions
@@ -99,16 +102,25 @@ def format_http_error_message(resp_code: int, resp_msg: str, url: Optional[str] 
     return err_msg
 
 
-def raise_for_http_status(resp_code: int, resp_msg: str, call_url: str, context: Optional[str] = None) -> None:
+def raise_for_http_status(resp_code: int, resp_msg: str, call_url: str, context: Optional[str] = None, *,
+                          headers: Optional[Mapping[str, str]] = None, body: Optional[Any] = None) -> None:
     """
         Raises an HTTP related exception if ``resp_code`` indicates an error.
 
+        The raised error carries the response on three attributes: ``status_code`` (``resp_code``),
+        ``headers`` and ``body`` (exactly as passed, ``None`` when not given).  ``headers`` and
+        ``body`` can hold tokens, so neither goes into the error message, ``str()`` or ``repr()``.
+
         :param resp_code: The numeric status code returned by the server.
-        :param resp_msg: The accompanying message for the status code.
+        :param resp_msg: The accompanying message for the status code.  It goes into the error message.
         :param call_url: The url associated with the call.
         :param context: Additional context for the request being checked.
+        :param headers: The response headers, kept on the raised error as ``headers``.
+        :param body: The response body, kept on the raised error as ``body``.
 
         :returns: ``None``
+
+        :raises HTTPException: The typed HTTP error for a ``resp_code`` of 300 or above.
     """
 
     if resp_code >= 300:
@@ -125,6 +137,102 @@ def raise_for_http_status(resp_code: int, resp_msg: str, call_url: str, context:
 
         msg = format_http_error_message(resp_code, resp_msg, call_url, context)
 
-        raise error_type(msg)
+        http_error = error_type(msg)
+        http_error.status_code = resp_code
+        http_error.headers = headers
+        http_error.body = body
+
+        raise http_error
 
     return
+
+
+def retry_after_seconds(error: Any, *, now: Optional[datetime] = None) -> Optional[float]:
+    """
+        Reads the ``Retry-After`` header from the ``headers`` attribute of an HTTP error (as set by
+        :func:`raise_for_http_status`).  The header is looked up without regard to case and may be a
+        number of seconds or an HTTP-date.  This only reads the value; whether and when to send again
+        is the caller's decision.
+
+        :param error: The error, or any object with a ``headers`` mapping.
+        :param now: The current time used to turn an HTTP-date into seconds; defaults to the current
+                    UTC time.
+
+        :returns: The seconds to wait (``0.0`` for an HTTP-date in the past), or ``None`` when there
+                  are no headers, no ``Retry-After`` header, or its value is neither a non-negative
+                  number nor an HTTP-date.
+    """
+    rtnval: Optional[float] = None
+
+    headers = getattr(error, "headers", None)
+
+    header_value = None
+    if headers is not None and hasattr(headers, "items"):
+        for header_name, nxt_value in headers.items():
+            if isinstance(header_name, str) and header_name.lower() == "retry-after":
+                header_value = nxt_value
+                break
+
+    if isinstance(header_value, bytes):
+        header_value = header_value.decode("latin-1")
+
+    if isinstance(header_value, str):
+        header_text = header_value.strip()
+
+        delay_seconds = _parse_retry_after_delay(header_text)
+        if delay_seconds is not None:
+            rtnval = delay_seconds
+        else:
+            retry_at = _parse_retry_after_date(header_text)
+            if retry_at is not None:
+                if now is None:
+                    now = datetime.now(timezone.utc)
+                elif now.tzinfo is None:
+                    now = now.replace(tzinfo=timezone.utc)
+                rtnval = max(0.0, (retry_at - now).total_seconds())
+
+    return rtnval
+
+
+def _parse_retry_after_delay(header_text: str) -> Optional[float]:
+    """
+        Parses a ``Retry-After`` value given as a number of seconds.
+
+        :param header_text: The stripped header value.
+
+        :returns: The seconds, or ``None`` when the value is not a finite, non-negative number.
+    """
+    rtnval: Optional[float] = None
+
+    try:
+        delay_seconds = float(header_text)
+    except ValueError:
+        delay_seconds = None
+
+    if delay_seconds is not None and math.isfinite(delay_seconds) and delay_seconds >= 0:
+        rtnval = delay_seconds
+
+    return rtnval
+
+
+def _parse_retry_after_date(header_text: str) -> Optional[datetime]:
+    """
+        Parses a ``Retry-After`` value given as an HTTP-date.
+
+        :param header_text: The stripped header value.
+
+        :returns: The time as an aware UTC-based datetime, or ``None`` when the value is not a date.
+    """
+    rtnval: Optional[datetime] = None
+
+    try:
+        retry_at = parsedate_to_datetime(header_text)
+    except (TypeError, ValueError, IndexError):
+        retry_at = None
+
+    if retry_at is not None:
+        if retry_at.tzinfo is None:
+            retry_at = retry_at.replace(tzinfo=timezone.utc)
+        rtnval = retry_at
+
+    return rtnval

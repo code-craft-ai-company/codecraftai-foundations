@@ -79,6 +79,9 @@ class SchemaObject(metaclass=SchemaObjectMeta):
     def to_dict(self) -> Dict[str, Any]:
         """
             Convert the object to a dictionary suitable for JSON serialization.
+
+            A field declared with ``wire_name`` is emitted under that key; every other field is
+            emitted under its Python attribute name.
             
             :returns: Dictionary representation of the object
         """
@@ -86,30 +89,34 @@ class SchemaObject(metaclass=SchemaObjectMeta):
         
         for field_name, field_descriptor in self._fields.items():
             value = getattr(self, field_name, None)
+
+            result_key = field_name
+            if getattr(field_descriptor, "wire_name", None) is not None:
+                result_key = field_descriptor.wire_name
             
             if value is None:
                 # Skip None values unless field is required
                 if field_descriptor.required:
-                    result[field_name] = None
+                    result[result_key] = None
                 continue
             
             # Handle nested SchemaObjects
             if isinstance(value, SchemaObject):
-                result[field_name] = value.to_dict()
+                result[result_key] = value.to_dict()
             # Handle lists of SchemaObjects
             elif isinstance(value, list):
-                result[field_name] = [
+                result[result_key] = [
                     item.to_dict() if isinstance(item, SchemaObject) else item
                     for item in value
                 ]
             # Handle dicts with SchemaObject values
             elif isinstance(value, dict):
-                result[field_name] = {
+                result[result_key] = {
                     k: v.to_dict() if isinstance(v, SchemaObject) else v
                     for k, v in value.items()
                 }
             else:
-                result[field_name] = value
+                result[result_key] = value
         
         return result
     
@@ -117,6 +124,11 @@ class SchemaObject(metaclass=SchemaObjectMeta):
     def from_dict(cls: Type[T], data: Dict[str, Any]) -> T:
         """
             Create an instance from a dictionary.
+
+            A field declared with ``wire_name`` is read from that key, falling back to its Python
+            attribute name when the key is absent, so dictionaries keyed by attribute name still
+            load.  When both keys are present the ``wire_name`` key wins.  Keys that match no field
+            are passed to the constructor unchanged, as before.
             
             :param data: Dictionary with field values
             
@@ -125,9 +137,16 @@ class SchemaObject(metaclass=SchemaObjectMeta):
         if not isinstance(data, dict):
             # If data is not a dict, return as-is (might be primitive type)
             return data  # type: ignore
+
+        init_kwargs: Dict[str, Any] = dict(data)
+
+        for field_name, field_descriptor in cls._fields.items():
+            wire_name = getattr(field_descriptor, "wire_name", None)
+            if wire_name is not None and wire_name != field_name and wire_name in init_kwargs:
+                init_kwargs[field_name] = init_kwargs.pop(wire_name)
         
         # Create instance with the data
-        instance = cls(**data)
+        instance = cls(**init_kwargs)
         
         return instance
     

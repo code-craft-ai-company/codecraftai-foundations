@@ -49,13 +49,13 @@ Each feature name is also its folder under `specs/` and under `source/tests/ccai
 ## Errors (`ccai.errors`, `specs/errors`)
 - The shared exception hierarchy, most notably `ConfigurationError`, `SemanticError` and `CommandError`, plus reusable types such as `AbstractMethodError`, `CancelledError`, `LooperError` and the HTTP response error family
 - Enhanced traceback support in `xtraceback.py` with the `TRACEBACK_CONFIG` and `VALID_MEMBER_TRACE_POLICY` knobs
-- The `raising.py` helpers for building rich, multi-line contextual errors
+- The `raising.py` helpers for building rich, multi-line contextual errors; `raise_for_http_status` attaches `status_code`, `headers` and `body` to the error it raises, and `retry_after_seconds` reads `Retry-After` from it
 
 ## Interfaces (`ccai.interfaces`, `specs/interfaces`)
-- `ICommandRunner` and `IFileOperator` for command execution and file manipulation, local or over SSH
+- `ICommandRunner` and `IFileOperator` for command execution and file manipulation, local or over SSH; the optional runner features (`RunnerCapabilities`, `runner_capabilities`, `SecretArg`, `redact_argv`) and `IBinaryFileOperator`
 - `IBasicCredential`, `IIncludeFilter`, `IExcludeFilter`, `ISerializable`, `ITestJob` and `IHint`
 - The VPN, address-plane and task-handle protocols (`IVPNClient`, `IVPNControlPlane`, `ITaskHandle`) and their specification types
-- The schema primitives `SchemaObject`, `Field` and the validators used by configuration packages
+- The schema primitives `SchemaObject`, `Field` (with `wire_name` for serialized keys) and the validators used by configuration packages
 
 ## Waiting (`ccai.waiting`, `specs/waiting`)
 - `wait_for_it`, the polling helper that raises a descriptive `TimeoutError` after exactly one final attempt
