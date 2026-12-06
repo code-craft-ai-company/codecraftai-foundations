@@ -24,7 +24,8 @@ class Field:
                  *,
                  required: bool = False,
                  description: Optional[str] = None,
-                 default: Optional[Any] = None):
+                 default: Optional[Any] = None,
+                 wire_name: Optional[str] = None):
         """
             Initialize a field descriptor.
             
@@ -32,11 +33,25 @@ class Field:
             :param required: Whether this field is required
             :param description: Optional description from OpenAPI schema
             :param default: Default value if not required
+            :param wire_name: The key used for this field in serialized data (for example ``_links``
+                              or ``@odata.type``) when it differs from the Python attribute name, or
+                              ``None`` when the key is the attribute name.
+
+            :raises TypeError: When ``wire_name`` is not a ``str`` or ``None``.
+            :raises ValueError: When ``wire_name`` is an empty string.
         """
+        if wire_name is not None:
+            if not isinstance(wire_name, str):
+                errmsg = "Field wire_name must be a str or None, got {}.".format(type(wire_name).__name__)
+                raise TypeError(errmsg)
+            if len(wire_name) == 0:
+                raise ValueError("Field wire_name must not be empty.")
+
         self.field_type = field_type
         self.required = required
         self.description = description
         self.default = default
+        self.wire_name = wire_name
         self.name: Optional[str] = None  # Set by SchemaObject metaclass
         return
     
@@ -85,4 +100,8 @@ class Field:
             type_name = self.field_type
         else:
             type_name = getattr(self.field_type, "__name__", str(self.field_type))
-        return f"Field({type_name}, {req_str})"
+        rtnval = f"Field({type_name}, {req_str})"
+        if self.wire_name is not None:
+            rtnval = f"Field({type_name}, {req_str}, wire_name={self.wire_name!r})"
+        return rtnval
+

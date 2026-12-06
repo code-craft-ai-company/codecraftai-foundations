@@ -433,6 +433,12 @@ class HttpResponse3xxError(HTTPException):
         The base exception type for all the 3xx class of HTTP exceptions.
     """
 
+    #: Set by :func:`ccai.errors.raising.raise_for_http_status`: the response status code,
+    #: headers and body.  ``None`` on an error constructed directly.
+    status_code = None
+    headers = None
+    body = None
+
 class HttpRedirectMultipleChoicesError(HttpResponse3xxError):
     """
         Raise when the HTTPStatus.300 status code is received and not handled.
@@ -483,6 +489,12 @@ class HttpResponse4xxError(HTTPException):
     """
         The base exception type for all the 3xx class of HTTP exceptions.
     """
+
+    #: Set by :func:`ccai.errors.raising.raise_for_http_status`: the response status code,
+    #: headers and body.  ``None`` on an error constructed directly.
+    status_code = None
+    headers = None
+    body = None
 
 class HttpBadRequestError(HttpResponse4xxError):
     """
@@ -637,6 +649,12 @@ class HttpResponse5xxError(HTTPException):
         The base exception type for all the 5xx class of HTTP exceptions.
     """
 
+    #: Set by :func:`ccai.errors.raising.raise_for_http_status`: the response status code,
+    #: headers and body.  ``None`` on an error constructed directly.
+    status_code = None
+    headers = None
+    body = None
+
 class HttpInternalServerError(HttpResponse5xxError):
     """
         Raised when the HTTPStatus.500 status code is received.
@@ -696,3 +714,9 @@ class HttpOtherCodeError(HTTPException):
     """
         Can be raised when a HTTP Status code is recieved that is of an unknow value.
     """
+
+    #: Set by :func:`ccai.errors.raising.raise_for_http_status`: the response status code,
+    #: headers and body.  ``None`` on an error constructed directly.
+    status_code = None
+    headers = None
+    body = None

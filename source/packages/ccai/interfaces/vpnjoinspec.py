@@ -31,6 +31,12 @@ class VPNJoinSpec(SchemaObject):
         bring-up commands into the bootstrap payload.  Auth-key material is
         never stored on this object — the lifecycle layer mints an ephemeral
         key just-in-time.
+
+        ``network`` and ``connector_token_credential`` describe a Twingate connector join: the
+        Twingate remote network the connector serves and the credential vault name that holds the
+        connector's tokens (never the tokens themselves).  They are optional so existing Twingate
+        specs keep validating; a Twingate connector provisioner requires both.  Giving either for
+        Tailscale is an error.
     """
 
     provider = Field(str, required=True)
@@ -42,6 +48,8 @@ class VPNJoinSpec(SchemaObject):
     advertise_routes = Field(list, required=False, default=None)
     exit_node = Field(bool, required=False, default=False)
     connector_only = Field(bool, required=False, default=False)
+    network = Field(str, required=False, default=None)
+    connector_token_credential = Field(str, required=False, default=None)
 
     def __init__(self, *, provider: str, control_plane_credential: str,
                  hostname_template: str,
@@ -50,7 +58,9 @@ class VPNJoinSpec(SchemaObject):
                  preauthorized: bool = True,
                  advertise_routes: Optional[List[str]] = None,
                  exit_node: bool = False,
-                 connector_only: bool = False) -> None:
+                 connector_only: bool = False,
+                 network: Optional[str] = None,
+                 connector_token_credential: Optional[str] = None) -> None:
         """
             Construct a VPNJoinSpec.
 
@@ -63,6 +73,9 @@ class VPNJoinSpec(SchemaObject):
             :param advertise_routes: Optional list of advertised CIDRs.
             :param exit_node: Whether to advertise as an exit node.
             :param connector_only: Required True for Twingate connectors.
+            :param network: Twingate only: the name of the remote network the connector serves.
+            :param connector_token_credential: Twingate only: the credential vault name holding the
+                                               connector's access and refresh tokens.
 
             :raises: SchemaValidationError
         """
@@ -89,6 +102,20 @@ class VPNJoinSpec(SchemaObject):
         for cidr in effective_routes:
             validate_cidr(value=cidr)
 
+        for opt_name, opt_value in (("network", network),
+                                    ("connector_token_credential", connector_token_credential)):
+            if opt_value is None:
+                continue
+            if provider != "twingate":
+                raise SchemaValidationError(
+                    "{} is only valid for the twingate provider, got provider {!r}.".format(
+                        opt_name, provider)
+                )
+            if not isinstance(opt_value, str) or len(opt_value) == 0:
+                raise SchemaValidationError(
+                    "{} must be a non-empty string when given.".format(opt_name)
+                )
+
         if provider == "twingate":
             if exit_node:
                 raise SchemaValidationError(
@@ -105,5 +132,7 @@ class VPNJoinSpec(SchemaObject):
                          advertise_tags=effective_tags,
                          ephemeral=ephemeral, preauthorized=preauthorized,
                          advertise_routes=effective_routes,
-                         exit_node=exit_node, connector_only=connector_only)
+                         exit_node=exit_node, connector_only=connector_only,
+                         network=network,
+                         connector_token_credential=connector_token_credential)
         return
