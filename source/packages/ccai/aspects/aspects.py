@@ -10,9 +10,11 @@
 
     This module declares the minimal :class:`Aspects` carrier required by the
     contract-layer protocols (``IVPNClient``, ``IVPNControlPlane``,
-    ``ITaskHandle``). Concrete enrichments — ``AspectsRest``, ``AspectsCmd``,
-    ``AspectsUPnP`` and similar — live in their respective implementation-tier
-    packages and subclass :class:`Aspects`.
+    ``ITaskHandle``). Concrete enrichments — ``AspectsRest``, ``AspectsUPnP`` and
+    similar — live in their respective implementation-tier packages and subclass
+    :class:`Aspects`. The command aspects (``AspectsCmd`` and its parent, the command
+    ``Aspects``) live in :mod:`ccai.aspects.aspectscmd` so protocol packages can
+    accept them without depending on interop.
 
     .. moduleauthor:: Myron Walker <myron.walker@gmail.com>
 """

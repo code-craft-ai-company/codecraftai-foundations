@@ -9,12 +9,22 @@ distribution that provides the vocabulary every other ``codecraftai-*`` package 
 - ``ccai.interfaces`` - the abstract interfaces and small protocol and schema classes that packages
   implement or accept, so that they never import each other for the sake of a type hint.
 - ``ccai.waiting`` - context based waiting primitives with rich timeout diagnostics.
-- ``ccai.aspects`` - the minimal ``Aspects`` carrier for behaviour-modifying call parameters.
+- ``ccai.aspects`` - the minimal ``Aspects`` carrier for behaviour-modifying call parameters and, in
+  ``ccai.aspects.aspectscmd``, the command aspects (``Aspects``, ``AspectsCmd``, ``ActionPattern``,
+  ``LoggingPattern`` and their ``DEFAULT_*`` constants).
 - ``ccai.bases`` - base classes such as ``Freezable`` that implementation packages derive from.
 
 Every import path is unchanged from the packages these subpackages came from
 (``codecraftai-errors``, ``codecraftai-interfaces``, ``codecraftai-waiting`` and, for
 ``Freezable``, ``codecraftai-xmodules``). Consumers depend on this one package instead of three.
+
+The command aspects in ``ccai.aspects.aspectscmd`` and the ``ISystemContext`` protocol in
+``ccai.interfaces.isystemcontext`` moved here in 1.5.0 from ``codecraftai-interop``, which re-exports
+the same objects under ``ccai.interop.aspects`` and ``ccai.interop.interfaces.isystemcontext``, so
+protocol packages can accept command aspects without depending on interop. An aspects object built
+without a ``logger`` gets the process-wide default logger: the root ``logging`` logger until a higher
+package installs a factory with ``ccai.aspects.aspectscmd.set_default_logger_factory`` (interop
+installs ``getEnhancedLogger``).
 
 Admission Rule
 ==============
