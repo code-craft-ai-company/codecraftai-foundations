@@ -40,3 +40,19 @@ that a function typed against the base accepts any domain aspects object.
 1. EVERY domain aspects class in the suite SHALL derive from `ccai.aspects.aspects.Aspects`.
 2. THE interop `ccai.interop.aspects.Aspects` and `AspectsCmd` SHALL derive from this class,
    adding their fields on top of the base five.
+
+### Requirement 3: Command Aspects Below Interop
+
+**User Story:** As a protocol package author, I want the command aspects and the system context
+protocol without depending on interop, so that interop can depend on my package instead.
+
+#### Acceptance Criteria
+
+1. `ccai.aspects.aspectscmd` SHALL provide `ActionPattern`, `LoggingPattern`, the `DEFAULT_*`
+   constants, `Aspects`, `AspectsCmd`, `DEFAULT_ASPECTS` and `DEFAULT_CMD_ASPECTS` with the
+   defaults, docstrings, `repr` and freezing that `ccai.interop.aspects` shipped.
+2. `ccai.interfaces.isystemcontext` SHALL provide the `ISystemContext` protocol unchanged.
+3. AN aspects object built without a `logger` SHALL get the logger of the factory installed with
+   `set_default_logger_factory`, or the root `logging.Logger` when none is installed, and the
+   module defaults SHALL carry the logger of the current factory.
+4. THE modules SHALL import only from the standard library and other foundations subpackages.

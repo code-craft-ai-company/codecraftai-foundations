@@ -729,10 +729,18 @@ The Aspects Parameter
 Instead, the behavior modification parameters are packaged into a single object, an **aspects** object,
 that is passed to the API as one parameter. The root of the aspects hierarchy is
 :class:`ccai.aspects.aspects.Aspects`. Interop packages extend it with the fields they need. For example,
-:class:`ccai.interop.aspects.Aspects` adds action and logging patterns, :class:`AspectsCmd` adds command
-specific fields, and the REST clients add their own ``AspectsRest`` derivatives.
+:class:`ccai.aspects.aspectscmd.Aspects` adds action and logging patterns, :class:`AspectsCmd` adds command
+specific fields, and the REST clients add their own ``AspectsRest`` derivatives. The command aspects live in
+``codecraftai-foundations`` so protocol packages can accept them without depending on interop, and
+``ccai.interop.aspects`` re-exports the same classes under the same names.
 
-The following is a shortened version of the interop :class:`Aspects` class.
+An aspects object built without a ``logger`` gets the process-wide default logger from
+:func:`ccai.aspects.aspectscmd.create_default_logger`. Foundations has no dependencies, so that is the root
+``logging`` logger until a higher package installs a richer one with
+:func:`ccai.aspects.aspectscmd.set_default_logger_factory`. ``codecraftai-interop`` installs
+``getEnhancedLogger`` when it is imported.
+
+The following is a shortened version of the command :class:`Aspects` class.
 
 .. code-block:: python
 
@@ -801,7 +809,7 @@ it through to ``run_cmd``, which implements the action patterns.
 
     from typing import Tuple
 
-    from ccai.interop.aspects import AspectsCmd, DEFAULT_CMD_ASPECTS
+    from ccai.aspects.aspectscmd import AspectsCmd, DEFAULT_CMD_ASPECTS
     from ccai.interop.protocols.ssh.sshagent import SshAgent
 
     class ServiceAgent:
@@ -861,7 +869,7 @@ point. The same API is used for every step, only the aspects change.
 
 .. code-block:: python
 
-    from ccai.interop.aspects import ActionPattern, AspectsCmd, LoggingPattern
+    from ccai.aspects.aspectscmd import ActionPattern, AspectsCmd, LoggingPattern
 
     # Run the check until the service is active, for up to five minutes.
     UNTIL_ACTIVE = AspectsCmd(action_pattern=ActionPattern.DO_UNTIL_SUCCESS,
